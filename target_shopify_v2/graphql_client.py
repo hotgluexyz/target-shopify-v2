@@ -39,7 +39,7 @@ class shopifyGraphQLV2Sink(HotglueSink):
 
     @property
     def authenticator(self):
-        """The target's ShopifyOAuthAuthenticator, shared by all sinks; None unless the token expires."""
+        """The target's ShopifyOAuthAuthenticator, shared by all sinks; None unless the token expires or is migrating."""
         if not uses_expiring_token(self.config):
             return None
         if getattr(self._target, "_shopify_authenticator", None) is None:
