@@ -2,10 +2,13 @@
 
 A config with a ``refresh_token`` holds an expiring access token. It is refreshed
 when it is missing or near expiry, and once more when Shopify answers a request
-with 401. Configs without a refresh_token are never refreshed.
+with 401. Configs without a refresh_token are never refreshed, unless
+``migrate_to_expiring_token`` is true: then the stored token is exchanged for an
+expiring pair.
 
-Refreshing follows the SDK: the Hotglue access token API first, then Shopify's
-``grant_type=refresh_token`` locally.
+Refreshing follows the SDK: the Hotglue access token API first (the real-time tap
+converts), then Shopify locally. Local refresh uses ``grant_type=refresh_token``,
+or Shopify's token-exchange grant when migration is still needed.
 
 ``expires_in`` is Shopify's token lifetime in seconds until a refresh, after which
 it holds the Unix time the token expires.
@@ -37,7 +40,9 @@ _one_refresh_at_a_time = threading.Lock()
 def uses_expiring_token(config):
     # A null refresh_token in the config file arrives as SecretString(None), which is truthy
     refresh_token = config.get("refresh_token")
-    return bool(getattr(refresh_token, "contents", refresh_token))
+    if getattr(refresh_token, "contents", refresh_token):
+        return True
+    return config.get("migrate_to_expiring_token", False) == True
 
 
 def shopify_token_url(config):
@@ -51,6 +56,24 @@ class TransientRefreshError(Exception):
 
 class ShopifyOAuthAuthenticator(OAuthAuthenticator):
     """Sends Shopify's access token header and refreshes expiring tokens."""
+
+    @property
+    def oauth_request_body(self) -> dict:
+        refresh_token = self._config.get("refresh_token")
+        if (
+            self._config.get("migrate_to_expiring_token", False) == True
+            and not getattr(refresh_token, "contents", refresh_token)
+        ):
+            return {
+                "client_id": str(self._config["client_id"]),
+                "client_secret": str(self._config["client_secret"]),
+                "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+                "subject_token": str(self._config["access_token"]),
+                "subject_token_type": "urn:shopify:params:oauth:token-type:offline-access-token",
+                "requested_token_type": "urn:shopify:params:oauth:token-type:offline-access-token",
+                "expiring": "1",
+            }
+        return super().oauth_request_body
 
     @property
     def auth_headers(self) -> dict:
